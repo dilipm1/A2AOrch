@@ -1,4 +1,5 @@
 using A2AOrch.Card;
+using A2AOrch.Core;
 using A2AOrch.Discovery;
 using A2AOrch.Discovery.Config;
 using A2AOrch.Discovery.WellKnown;
@@ -8,9 +9,8 @@ namespace A2AOrch.Tests;
 
 /// <summary>
 /// P1 conformance proof (architecture §5/§12): one card presented by different mechanisms
-/// (inline config, configured URL, well-known URI) must be indistinguishable at the boundary —
-/// same instance content, identical canonical bytes. Whatever holds today, registry joins here
-/// in Phase 3.
+/// (inline config, configured URL, well-known URI, local CapabilityRegistry) must be
+/// indistinguishable at the boundary — same content, identical canonical bytes.
 /// </summary>
 public class ResolverConformanceTests
 {
@@ -36,12 +36,18 @@ public class ResolverConformanceTests
         var wellKnown = await new WellKnownResolver(new HttpCardGateway(server))
             .ResolveAsync(new AgentCardRef(CardUrl));
 
+        var registry = new CapabilityRegistry();
+        registry.Upsert("echo-registry", inline!);
+        var viaRegistry = await registry.ResolveAsync(new AgentCardRef("echo-registry"));
+
         Assert.NotNull(inline);
         Assert.NotNull(configuredUrl);
         Assert.NotNull(wellKnown);
+        Assert.NotNull(viaRegistry);
 
         var canonical = AgentCardCanonicalizer.Canonicalize(inline!);
         Assert.Equal(canonical, AgentCardCanonicalizer.Canonicalize(configuredUrl!));
         Assert.Equal(canonical, AgentCardCanonicalizer.Canonicalize(wellKnown!));
+        Assert.Equal(canonical, AgentCardCanonicalizer.Canonicalize(viaRegistry!));
     }
 }
