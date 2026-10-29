@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/A2AOrch.AgentHost/A2AOrch.AgentHost.csproj" />
+    <Project Path="src/A2AOrch.Card/A2AOrch.Card.csproj" />
+    <Project Path="src/A2AOrch.Core/A2AOrch.Core.csproj" />
+    <Project Path="src/A2AOrch.Discovery/A2AOrch.Discovery.csproj" />
+    <Project Path="src/A2AOrch.Transport.JsonRpc/A2AOrch.Transport.JsonRpc.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/A2AOrch.Tests/A2AOrch.Tests.csproj" />
+  </Folder>
+</Solution>
