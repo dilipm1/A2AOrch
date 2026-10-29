@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\A2AOrch.Card\A2AOrch.Card.csproj" />
     <ProjectReference Include="..\..\src\A2AOrch.Discovery\A2AOrch.Discovery.csproj" />
     <ProjectReference Include="..\..\src\A2AOrch.Core\A2AOrch.Core.csproj" />
+    <ProjectReference Include="..\..\src\A2AOrch.Transport.JsonRpc\A2AOrch.Transport.JsonRpc.csproj" />
   </ItemGroup>
 
 </Project>

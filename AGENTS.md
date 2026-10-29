@@ -61,6 +61,6 @@ dotnet run --project src/A2AOrch.AgentHost     # demo agent host (serves /.well-
 - Phase 0 ✅ — docs + solution skeleton
 - Phase 1 ✅ — Agent Card contract (model → RFC 8785 canonicalization → detached-JWS sign/verify + RFC vector tests, all green)
 - Phase 2 ✅ — Discovery layer: `IAgentCardResolver` (well-known w/ spec-§8.6 caching via HttpCardGateway+ICardCache, config, verifying decorator) + P1 conformance suite
-- Phase 3 ✅ — CapabilityRegistry (semantic index, implements IAgentCardResolver) + Matcher seam: TaskStep, StepCompatibility (shared hard-constraint semantics), IAgentMatcher with TagOverlap + FlatPreference policies; policy-swap proof + 4-way conformance
-- Phase 4 next — Orchestrator MVP: deterministic Planner (goal → TaskStep[]), Negotiator (card refresh + auth handshake via SecurityBroker stub), Executor (IA2ATransport port + JSON-RPC binding), in-memory TaskStore with stated transitions
-- Then — Phase 5 trust + recovery, Phase 6 demo agents
+- Phase 4 ✅ — Orchestrator MVP: deterministic MapPlanner (goal → TaskStep[], unplannable fails loud), Orchestrator facade (plan → match → negotiate → execute) with journaled per-candidate fallback — InputRequired stops fallback, in-flight tasks surfaced as-is; ISecurityBroker (NoCredentials + StaticBearer stubs), ITaskStore journal (task-id + step-id indexes), IA2ATransport port + JSON-RPC 2.0 binding (message/send, tasks/get, tasks/cancel)
+- Phase 5 next — resume/polling from the Task Store journal, cancellation, retries/compensation, extended-card flow + least-privilege broker, signed-card enforcement at dispatch
+- Then — Phase 6 demo agents end-to-end

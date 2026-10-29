@@ -6,8 +6,9 @@ using System.Text;
 namespace A2AOrch.Tests;
 
 /// <summary>
-/// In-memory HTTP stub serving prearranged card responses — not sockets. Enables precise
-/// assertions on conditional-GET behavior (If-None-Match carried, 304 paths, request counts).
+/// In-memory HTTP stub serving prearranged responses — not sockets. Enables precise assertions
+/// on conditional-GET behavior (If-None-Match carried, 304 paths, request counts) and on the
+/// JSON-RPC binding (method envelope, message parts, Authorization header).
 /// </summary>
 internal sealed class StubCardServer : HttpMessageHandler
 {
@@ -15,7 +16,7 @@ internal sealed class StubCardServer : HttpMessageHandler
         new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<Snapshot> _requests = new();
 
-    public sealed record Snapshot(string Url, string? IfNoneMatch);
+    public sealed record Snapshot(string Url, string? IfNoneMatch, string? Body, string? Authorization);
 
     public IReadOnlyList<Snapshot> Requests => _requests.ToList();
 
@@ -39,15 +40,20 @@ internal sealed class StubCardServer : HttpMessageHandler
     public void ServeNotModified(string absoluteUrl) =>
         Serve(absoluteUrl, _ => new HttpResponseMessage(HttpStatusCode.NotModified));
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        var body = request.Content is null
+            ? null
+            : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         var snapshot = new Snapshot(
             request.RequestUri!.ToString(),
-            request.Headers.IfNoneMatch.FirstOrDefault()?.ToString());
+            request.Headers.IfNoneMatch.FirstOrDefault()?.ToString(),
+            body,
+            request.Headers.Authorization?.ToString());
         _requests.Enqueue(snapshot);
         var response = _routes.TryGetValue(snapshot.Url, out var respond)
             ? respond(request)
             : new HttpResponseMessage(HttpStatusCode.NotFound);
-        return Task.FromResult(response);
+        return response;
     }
 }
