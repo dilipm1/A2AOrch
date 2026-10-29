@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Vendored upstream source — DO NOT EDIT.
+    RFC 8785 (JSON Canonicalization Scheme) reference implementation + ES6 number serializer.
+    Source: https://github.com/cyberphone/json-canonicalization (Apache-2.0, included in LICENSE).
+    Kept as an isolated project so strict nullable/analysis settings of the rest of the repo
+    don't flag upstream code. Consumed exclusively through A2AOrch.Card's AgentCardCanonicalizer.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableMicrosoftTestingExtensions>false</EnableMicrosoftTestingExtensions>
+  </PropertyGroup>
+
+</Project>

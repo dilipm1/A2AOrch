@@ -5,6 +5,7 @@
     <Project Path="src/A2AOrch.Core/A2AOrch.Core.csproj" />
     <Project Path="src/A2AOrch.Discovery/A2AOrch.Discovery.csproj" />
     <Project Path="src/A2AOrch.Transport.JsonRpc/A2AOrch.Transport.JsonRpc.csproj" />
+    <Project Path="src/A2AOrch.Vendors.Rfc8785/A2AOrch.Vendors.Rfc8785.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/A2AOrch.Tests/A2AOrch.Tests.csproj" />
