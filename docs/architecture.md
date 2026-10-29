@@ -121,8 +121,11 @@ interface IAgentCardResolver:
     list(scope) -> AgentCard[]                  # population query (matching input)
 
 # Decorators (compose with any resolver):
-CachingResolver(resolver, ttl, etag)            # honors Cache-Control/ETag
-VerifyingResolver(resolver, trustAnchor)        # signature check before return
+VerifyingResolver(resolver, trustAnchors)       # fail-closed signature check (§5.3)
+# Caching: WellKnownResolver embeds the client-side HTTP cache — HttpCardGateway +
+# ICardCache honor Cache-Control/ETag with conditional revalidation (spec §8.6),
+# per the guidance that caching is *client* behavior, not a resolver decorator.
+# E.g. InMemoryCardCache; entries are HTTP-cache state, not a semantic registry.
 ```
 
 ### 5.1 The three standard mechanisms (spec §8.2)

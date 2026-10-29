@@ -67,6 +67,24 @@ public static class JwsDetached
         }
     }
 
+    /// <summary>Reads alg/kid from a protected header without trusting it. Null on malformed input.</summary>
+    public static (string? Alg, string? Kid)? ReadHeader(string protectedHeaderBase64Url)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(
+                Encoding.UTF8.GetString(Base64UrlDecode(protectedHeaderBase64Url)));
+
+            var alg = document.RootElement.TryGetProperty("alg", out var algValue) ? algValue.GetString() : null;
+            var kid = document.RootElement.TryGetProperty("kid", out var kidValue) ? kidValue.GetString() : null;
+            return (alg, kid);
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            return null;
+        }
+    }
+
     private static byte[] SigningInput(string protectedHeader, byte[] payload) =>
         Encoding.ASCII.GetBytes(protectedHeader + "." + Base64UrlEncode(payload));
 

@@ -43,6 +43,32 @@ public static class Samples
         SupportsAuthenticatedExtendedCard = false,
     };
 
+    /// <summary>Same shape as <see cref="SampleCard"/> with a revised description — simulates an agent bumping its card.</summary>
+    public static AgentCard RevisedSampleCard() => new()
+    {
+        Name = "Echo Agent",
+        Description = "An example agent that echoes messages. (revised)",
+        Url = "https://echo.example.com/a2a",
+        Provider = new AgentProvider { Organization = "A2AOrch", Url = "https://a2aorch.dev" },
+        Version = "1.1.0",
+        ProtocolVersion = "1.0",
+        Capabilities = new AgentCapabilities { Streaming = true, PushNotifications = false },
+        DefaultInputModes = ["text/plain"],
+        DefaultOutputModes = ["text/plain"],
+        Skills =
+        [
+            new AgentSkill
+            {
+                Id = "echo",
+                Name = "Echo",
+                Description = "Echo the message back.",
+                Tags = ["echo", "demo"],
+                Examples = ["ping"],
+            },
+        ],
+        SupportsAuthenticatedExtendedCard = false,
+    };
+
     /// <summary>Same content as <see cref="SampleCard"/> but tampered — used to prove signatures detect mutation.</summary>
     public static AgentCard TamperedCard() => new()
     {

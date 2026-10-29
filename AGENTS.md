@@ -60,5 +60,6 @@ dotnet run --project src/A2AOrch.AgentHost     # demo agent host (serves /.well-
 
 - Phase 0 ✅ — docs + solution skeleton
 - Phase 1 ✅ — Agent Card contract (model → RFC 8785 canonicalization → detached-JWS sign/verify + RFC vector tests, all green)
-- Phase 2 next — `IAgentCardResolver`: `ConfigResolver`, then `WellKnownResolver` (ETag caching, conditional GET) + `CachingResolver`/`VerifyingResolver` decorators
-- Then — Phase 3 matcher + registry, Phase 4 orchestrator MVP, Phase 5 trust + recovery, Phase 6 demo agents
+- Phase 2 ✅ — Discovery layer: `IAgentCardResolver` (well-known w/ spec-§8.6 caching via HttpCardGateway+ICardCache, config, verifying decorator) + P1 conformance suite
+- Phase 3 next — Capability Registry (in-memory card index) + `IAgentMatcher` (filter/score/rank) + policy-swap test; registry completes the P1 conformance trio (well-known/registry/config)
+- Then — Phase 4 orchestrator MVP, Phase 5 trust + recovery, Phase 6 demo agents

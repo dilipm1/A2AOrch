@@ -12,7 +12,7 @@ Language/stack: **.NET 10** (decided 2026-10-29).
 ```
 src/A2AOrch.Card              — AgentCard contract: types, JSON, canonicalization wrapper, detached-JWS sign/verify
 src/A2AOrch.Vendors.Rfc8785   — VENDORED Apache-2.0 RFC 8785 (JCS) reference impl — do not edit; wrapped, not depended on directly
-src/A2AOrch.Discovery         — IAgentCardResolver + well-known/registry/config + decorators
+src/A2AOrch.Discovery         — IAgentCardResolver: WellKnownResolver (§8.6 caching), ConfigResolver, VerifyingResolver decorator
 src/A2AOrch.Core              — Orchestrator pipeline: Planner, Matcher, Negotiator, Executor, TaskStore
 src/A2AOrch.Transport.JsonRpc — IA2ATransport — A2A JSON-RPC binding
 src/A2AOrch.AgentHost         — Minimal-API host for demo agents (serves /.well-known/agent-card.json)
@@ -33,6 +33,7 @@ docs/                         — architecture.md + research notes
 - [x] Stack decision: .NET 10
 - [x] Phase 0 — solution skeleton (Card / Vendors.Rfc8785 / Discovery / Core / Transport.JsonRpc / AgentHost / Tests)
 - [x] Phase 1 — Agent Card schema + RFC 8785 canonicalization + detached-JWS sign/verify (21 contract tests, RFC vectors green)
+- [x] Phase 2 — Discovery layer: `IAgentCardResolver` + WellKnown (conditional-GET caching), Config, Verifying decorator, P1 conformance (37 tests total)
 - [ ] Discovery resolvers (well-known / registry / config) + caching + signature verification
 - [ ] Agent matcher (filter + scoring policy)
 - [ ] A2A transport binding + executor (task lifecycle)
