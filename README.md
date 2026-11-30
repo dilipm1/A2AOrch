@@ -36,11 +36,8 @@ docs/                         — architecture.md + research notes
 - [x] Phase 2 — Discovery layer: `IAgentCardResolver` + WellKnown (conditional-GET caching), Config, Verifying decorator, P1 conformance (37 tests total)
 - [x] Phase 3 — CapabilityRegistry + Matcher seam (TaskStep/StepCompatibility/IAgentMatcher + two policies incl. policy-swap proof); conformance is now a 4-way trio+registry (51 tests)
 - [x] Phase 4 — Orchestrator MVP: MapPlanner → matcher → broker-negotiated dispatch → transport with journaled per-candidate fallback (InputRequired stops fallback, in-flight tasks surfaced as-is); two-index Task Store journal; JSON-RPC 2.0 binding (78 tests)
-- [ ] Discovery resolvers (well-known / registry / config) + caching + signature verification
-- [ ] Agent matcher (filter + scoring policy)
-- [ ] A2A transport binding + executor (task lifecycle)
-- [ ] Task store + crash/recovery + audit trail
-- [ ] Reference agents for end-to-end demo
+- [x] Phase 5 — Negotiator seat (§6.1 ③): refresh, fail-closed signed-card verification, authenticated extended-card gating, skill-scoped least-privilege credentials (open cards get nothing — no-leak); recovery: journal resume/poll, continue, cancel + retry policy (trust/credential failures exclude the candidate); transport `taskId` continuation (107 tests)
+- [ ] Phase 6 — reference agents for end-to-end demo
 
 ## References
 

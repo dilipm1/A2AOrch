@@ -8,12 +8,14 @@ namespace A2AOrch.Core;
 /// <param name="State">Task state after this event.</param>
 /// <param name="OccurredAt">Local observation time — component clocks are not synced, by design.</param>
 /// <param name="Detail">Human-auditable context (agent name, error message…).</param>
+/// <param name="Agent">Structured agent identity — the recovery anchor for resume/poll/cancel (§6.3).</param>
 public sealed record TaskEvent(
     string? TaskId,
     string StepId,
     TaskState State,
     DateTimeOffset OccurredAt,
-    string? Detail);
+    string? Detail,
+    string? Agent = null);
 
 /// <summary>The stateful center (P4/P6): journal + recovery seed. Phase 5 adds resume from the latest journal transition.</summary>
 public interface ITaskStore

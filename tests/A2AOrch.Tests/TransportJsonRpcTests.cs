@@ -27,6 +27,22 @@ public class TransportJsonRpcTests
 
     private static JsonRpcA2ATransport TransportOf(StubCardServer server) => new(new HttpClient(server));
 
+    // ── task continuation (spec params.taskId) ───────────────────────────────
+
+    [Fact]
+    public async Task Send_Continues_A_Journaled_Task_With_TaskId_In_Params()
+    {
+        var server = new StubCardServer();
+        server.ServeJson(Endpoint, () => """{"jsonrpc":"2.0","id":14,"result":{"id":"t-ir","contextId":"c-ir","status":{"state":"completed"},"artifacts":[{"name":"reply","parts":[{"kind":"text","text":"got your answer"}]}]}}""");
+
+        var task = await TransportOf(server).SendAsync(
+            EndpointCard(), new AgentMessage("example.test"), taskId: "t-ir");
+
+        Assert.Equal(TaskState.Completed, task.State);
+        Assert.Equal("got your answer", task.FirstTextArtifact);
+        Assert.Contains("\"taskId\":\"t-ir\"", Assert.Single(server.Requests).Body);
+    }
+
     // ── message/send ─────────────────────────────────────────────────────────
 
     [Fact]

@@ -73,6 +73,18 @@ public class TaskStoreTests
     }
 
     [Fact]
+    public async Task Agent_Anchor_Is_Persisted_With_The_Event()
+    {
+        var store = new InMemoryTaskStore();
+        await store.AppendAsync(new TaskEvent("task-7", "step-1", TaskState.Working, DateTimeOffset.UtcNow, "grinding", "agent-a"));
+
+        var anchor = await store.LatestAsync("task-7");
+        Assert.Equal("agent-a", anchor?.Agent); // the recovery pointer (§6.3)
+        var attempt = new TaskEvent(null, "step-1", TaskState.Submitted, DateTimeOffset.UtcNow, null);
+        Assert.Null(attempt.Agent); // pre-dispatch events default to no anchor
+    }
+
+    [Fact]
     public async Task Parallel_Appends_Arrive_Complete()
     {
         var store = new InMemoryTaskStore();

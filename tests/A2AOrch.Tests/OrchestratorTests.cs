@@ -5,78 +5,24 @@ using Xunit;
 namespace A2AOrch.Tests;
 
 /// <summary>
-/// The pipeline end-to-end without sockets: journaling of every attempt, deterministic candidate
-/// fallback, the InputRequired stopping rule, unplannable goals — against a transport that
-/// answers (or throws) per named agent.
+/// The dispatch half of the pipeline end-to-end without sockets: journaling of every attempt,
+/// deterministic candidate fallback, retry policy, the InputRequired stopping rule, unplannable
+/// goals, and the least-privilege/no-leak broker discipline — against a transport that answers
+/// (or throws) per named agent.
 /// </summary>
 /// <remarks>
-/// Dispatch order intentionally relies on the matcher's deterministic name tie-break (steps carry
-/// no tag preferences here), so every assertion remains valid under <em>any</em> conforming
-/// <see cref="IAgentMatcher"/> policy — tag-based ranking itself is proven in MatcherTests.
+/// Dispatch order relies on the matcher's deterministic name tie-break (steps carry no tag
+/// preferences) so assertions stay valid under any conforming <see cref="IAgentMatcher"/> policy.
 /// </remarks>
 public class OrchestratorTests
 {
-    // ── scaffolding ──────────────────────────────────────────────────────────
-
-    private static AgentCard Agent(string name) => new()
-    {
-        Name = name,
-        Description = name,
-        Url = $"https://{name}.test/a2a",
-        ProtocolVersion = "1.0",
-        Skills = [new AgentSkill { Id = "echo", Name = "Echo" }],
-        DefaultInputModes = ["text/plain"],
-        DefaultOutputModes = ["text/plain"],
-    };
-
-    private sealed record Rig(Orchestrator Gate, StubTransport Transport, ITaskStore Store);
-
-    private static Rig RigOf(StubTransport transport, params AgentCard[] cards)
-    {
-        var registry = new CapabilityRegistry();
-        foreach (var card in cards)
-        {
-            registry.Upsert(card.Name, card);
-        }
-
-        var store = new InMemoryTaskStore();
-        var gate = new Orchestrator(
-            new MapPlanner().Map("greet", "echo"),
-            new TagOverlapMatcher(),
-            registry,
-            store,
-            transport,
-            new NoCredentialsBroker());
-        return new Rig(gate, transport, store);
-    }
-
-    private sealed class StubTransport(Func<AgentCard, AgentTask> respond) : IA2ATransport
-    {
-        public List<AgentCard> SendCalls { get; } = [];
-
-        public Task<AgentTask> SendAsync(AgentCard card, AgentMessage message, AuthCredentials? credentials = null, CancellationToken cancellationToken = default)
-        {
-            SendCalls.Add(card);
-            return Task.FromResult(respond(card)); // exceptions here propagate as attempt failures
-        }
-
-        public Task<AgentTask?> GetTaskAsync(AgentCard card, string taskId, AuthCredentials? credentials = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("GetTaskAsync is not exercised until Phase 5 resume/polling.");
-
-        public Task<AgentTask> CancelTaskAsync(AgentCard card, string taskId, AuthCredentials? credentials = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("CancelTaskAsync is not exercised until Phase 5 resume/polling.");
-
-        internal static AgentTask AgentTaskOf(string id, TaskState state, string? statusMessage = null, string? text = null) =>
-            new(id, "ctx-1", state, statusMessage, text is null ? [] : [new TextPart(text)]);
-    }
-
     // ── the pipeline ─────────────────────────────────────────────────────────
 
     [Fact]
     public async Task Happy_Path_Completes_And_Journals_The_Attempt()
     {
         var transport = new StubTransport(_ => StubTransport.AgentTaskOf("task-a", TaskState.Completed, text: "Ping → pong"));
-        var rig = RigOf(transport, Agent("aaa-primary"), Agent("zzz-fallback"));
+        var rig = OrchestratorFixtures.RigOf(transport, OrchestratorFixtures.Agent("aaa-primary"), OrchestratorFixtures.Agent("zzz-fallback"));
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -87,6 +33,7 @@ public class OrchestratorTests
         Assert.Equal("task-a", outcome.TaskId);
         Assert.Equal("Ping → pong", outcome.Detail);
         Assert.Equal("aaa-primary", Assert.Single(transport.SendCalls).Name); // ranked candidate wins, never falls back
+        Assert.Null(transport.Sent.Single().TaskId);                          // fresh dispatch, not a continuation
 
         Assert.Equal(
             [TaskState.Submitted, TaskState.Completed],
@@ -102,7 +49,7 @@ public class OrchestratorTests
         var transport = new StubTransport(card => card.Name == "aaa-primary"
             ? StubTransport.AgentTaskOf("t-primary", TaskState.Failed, "overloaded")
             : StubTransport.AgentTaskOf("t-fallback", TaskState.Completed, text: "done by backup"));
-        var rig = RigOf(transport, Agent("aaa-primary"), Agent("zzz-fallback"));
+        var rig = OrchestratorFixtures.RigOf(transport, OrchestratorFixtures.Agent("aaa-primary"), OrchestratorFixtures.Agent("zzz-fallback"));
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -125,7 +72,7 @@ public class OrchestratorTests
         var transport = new StubTransport(card => card.Name == "aaa-primary"
             ? throw new InvalidOperationException("socket burnt")
             : StubTransport.AgentTaskOf("t-fallback", TaskState.Completed, text: "recovered"));
-        var rig = RigOf(transport, Agent("aaa-primary"), Agent("zzz-fallback"));
+        var rig = OrchestratorFixtures.RigOf(transport, OrchestratorFixtures.Agent("aaa-primary"), OrchestratorFixtures.Agent("zzz-fallback"));
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -162,7 +109,7 @@ public class OrchestratorTests
             ],
         };
         var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-fallback", TaskState.Completed, text: "backup answered"));
-        var rig = RigOf(transport, secure, Agent("zzz-fallback"));
+        var rig = OrchestratorFixtures.RigOf(transport, secure, OrchestratorFixtures.Agent("zzz-fallback"));
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -179,7 +126,7 @@ public class OrchestratorTests
     public async Task No_Candidates_Fails_Without_Transport_Call()
     {
         var transport = new StubTransport(_ => throw new InvalidOperationException("must not be reached"));
-        var rig = RigOf(transport); // empty fleet
+        var rig = OrchestratorFixtures.RigOf(transport); // empty fleet
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -200,7 +147,7 @@ public class OrchestratorTests
         var transport = new StubTransport(card => card.Name == "aaa-primary"
             ? StubTransport.AgentTaskOf("t-ir", TaskState.InputRequired, "Which domain should I use?")
             : StubTransport.AgentTaskOf("t-fallback", TaskState.Completed, text: "never reached"));
-        var rig = RigOf(transport, Agent("aaa-primary"), Agent("zzz-fallback"));
+        var rig = OrchestratorFixtures.RigOf(transport, OrchestratorFixtures.Agent("aaa-primary"), OrchestratorFixtures.Agent("zzz-fallback"));
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -219,7 +166,7 @@ public class OrchestratorTests
     public async Task Working_In_Flight_Is_Surfaced_As_Is()
     {
         var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-w", TaskState.Working, "still crunching"));
-        var rig = RigOf(transport, Agent("aaa-primary"), Agent("zzz-fallback"));
+        var rig = OrchestratorFixtures.RigOf(transport, OrchestratorFixtures.Agent("aaa-primary"), OrchestratorFixtures.Agent("zzz-fallback"));
 
         var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
 
@@ -237,7 +184,7 @@ public class OrchestratorTests
     public async Task Unplannable_Goal_Fails_The_Run()
     {
         var transport = new StubTransport(_ => throw new InvalidOperationException("must not be reached"));
-        var rig = RigOf(transport); // planner only knows "greet"
+        var rig = OrchestratorFixtures.RigOf(transport); // planner only knows "greet"
 
         var run = await rig.Gate.RunAsync("traverse the graph", new AgentMessage("go"));
 
@@ -256,22 +203,167 @@ public class OrchestratorTests
     public async Task Multi_Step_Plans_Run_Each_Step_In_Order()
     {
         var registry = new CapabilityRegistry();
-        registry.Upsert("agent", Agent("aaa-primary"));
-        var store = new InMemoryTaskStore();
+        registry.Upsert("agent", OrchestratorFixtures.Agent("aaa-primary"));
         var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-each", TaskState.Completed, text: "step done"));
-        var gate = new Orchestrator(
+        var rig = OrchestratorFixtures.RigOf(registry, transport);
+
+        // The planner seam is swappable — this goal maps to a two-step plan (§6.1 ①).
+        var twoStep = new Orchestrator(
             new MapPlanner().Map("report", "echo", "echo"),
             new TagOverlapMatcher(),
-            registry,
-            store,
+            rig.Registry,
+            rig.Store,
             transport,
-            new NoCredentialsBroker());
+            OrchestratorFixtures.AnonymousNegotiator());
 
-        var run = await gate.RunAsync("report", new AgentMessage("go"));
+        var run = await twoStep.RunAsync("report", new AgentMessage("go"));
 
         Assert.True(run.Succeeded);
         Assert.Equal(["step-1", "step-2"], run.Steps.Select(static outcome => outcome.StepId).ToList());
         Assert.Equal(2, transport.SendCalls.Count);
         Assert.All(run.Steps, outcome => Assert.Equal(TaskState.Completed, outcome.State));
+    }
+
+    // ── retry policy (§6.3: policy-driven retry for idempotent steps) ────────
+
+    [Fact]
+    public async Task Failed_Task_Is_Retried_By_Policy_Before_Any_Fallback()
+    {
+        var attempt = 0;
+        var transport = new StubTransport(_ => ++attempt == 1
+            ? StubTransport.AgentTaskOf("t-1", TaskState.Failed, "transient blip")
+            : StubTransport.AgentTaskOf("t-2", TaskState.Completed, text: "second try worked"));
+        var rig = OrchestratorFixtures.RigOf(transport, new FixedRetryPolicy(2), OrchestratorFixtures.Agent("aaa-primary"));
+
+        var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
+
+        Assert.True(run.Succeeded);
+        Assert.Equal("t-2", Assert.Single(run.Steps).TaskId); // no fallback agent existed
+        Assert.Equal(2, transport.SendCalls.Count);           // retried the SAME candidate
+        Assert.Equal(
+            [TaskState.Submitted, TaskState.Failed, TaskState.Submitted, TaskState.Completed],
+            (await rig.Store.StepJournalAsync("step-1")).Select(static @event => @event.State).ToList());
+    }
+
+    [Fact]
+    public async Task Retry_Exhaustion_Demotes_The_Candidate()
+    {
+        var transport = new StubTransport(card => card.Name == "aaa-primary"
+            ? StubTransport.AgentTaskOf("t-p", TaskState.Failed, "broken")
+            : StubTransport.AgentTaskOf("t-f", TaskState.Completed, text: "backup worked"));
+        var rig = OrchestratorFixtures.RigOf(
+            transport, new FixedRetryPolicy(2), OrchestratorFixtures.Agent("aaa-primary"), OrchestratorFixtures.Agent("zzz-fallback"));
+
+        var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
+
+        Assert.True(run.Succeeded);
+        Assert.Equal("t-f", Assert.Single(run.Steps).TaskId);
+        Assert.Equal(["aaa-primary", "aaa-primary", "zzz-fallback"], transport.SendCalls.Select(static card => card.Name).ToList());
+        Assert.Equal(
+            [TaskState.Submitted, TaskState.Failed, TaskState.Submitted, TaskState.Failed, TaskState.Submitted, TaskState.Completed],
+            (await rig.Store.StepJournalAsync("step-1")).Select(static @event => @event.State).ToList());
+    }
+
+    // ── trust at the negotiation door (§6.1 ③.2, P5) ─────────────────────────
+
+    [Fact]
+    public async Task Unsigned_Card_Is_Excluded_At_The_Negotiator_Door_Even_With_Retry()
+    {
+        var anchor = TestKeys.Ec();
+        var fallback = OrchestratorFixtures.Agent("zzz-fallback");
+        AgentCardSigner.Sign(fallback, anchor); // fallback is verifiable; the primary stays unsigned
+
+        var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-m", TaskState.Completed, text: "trusted agent did it"));
+        var strict = new Negotiator(
+            new NoCredentialsBroker(),
+            trust: new DispatchTrustOptions([anchor]));
+        var rig = OrchestratorFixtures.RigOf(
+            transport, strict, new FixedRetryPolicy(3), OrchestratorFixtures.Agent("aaa-primary"), fallback);
+
+        var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
+
+        Assert.True(run.Succeeded);
+        Assert.Equal(["zzz-fallback"], transport.SendCalls.Select(static card => card.Name).ToList()); // retries never touched the unsigned card
+        var stepJournal = await rig.Store.StepJournalAsync("step-1");
+        Assert.Equal(
+            [TaskState.Submitted, TaskState.Failed, TaskState.Submitted, TaskState.Completed],
+            stepJournal.Select(static @event => @event.State).ToList());
+        Assert.Contains("fail closed", stepJournal[1].Detail);
+    }
+
+    // ── least privilege + no-leak (§7.2) ─────────────────────────────────────
+
+    [Fact]
+    public async Task Scoped_Broker_Grants_Nothing_To_Open_Cards()
+    {
+        var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-open", TaskState.Completed, text: "ok"));
+        var scoped = new Negotiator(SkillScopedBudgets.Bearer(("echo", "tok-echo")));
+        var rig = OrchestratorFixtures.RigOf(transport, scoped, OrchestratorFixtures.Agent("aaa-open"));
+
+        var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
+
+        Assert.True(run.Succeeded);
+        Assert.Null(transport.Sent.Single().Credentials); // token never leaks to agents that asked for nothing
+    }
+
+    [Fact]
+    public async Task Secured_Card_Receives_The_Per_Skill_Token()
+    {
+        var secured = new AgentCard
+        {
+            Name = "aaa-secured",
+            Description = "aaa-secured",
+            Url = "https://secured.test/a2a",
+            ProtocolVersion = "1.0",
+            Skills = [new AgentSkill { Id = "echo", Name = "Echo" }],
+            DefaultInputModes = ["text/plain"],
+            DefaultOutputModes = ["text/plain"],
+            SecuritySchemes = new Dictionary<string, SecurityScheme> { ["auth"] = new SecurityScheme { Type = "http" } },
+            Security =
+            [
+                new Dictionary<string, IReadOnlyList<string>> { ["auth"] = [] },
+            ],
+        };
+        var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-sec", TaskState.Completed, text: "ok"));
+        var scoped = new Negotiator(SkillScopedBudgets.Bearer(("echo", "tok-echo")));
+        var rig = OrchestratorFixtures.RigOf(transport, scoped, secured);
+
+        var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
+
+        Assert.True(run.Succeeded);
+        var (taskId, credentials) = transport.Sent.Single();
+        Assert.Null(taskId);
+        Assert.Equal("Bearer", credentials?.Scheme);
+        Assert.Equal("tok-echo", credentials?.Token); // the scope of exactly the skill being invoked
+    }
+
+    [Fact]
+    public async Task Missing_Scope_Fails_Closed_And_Demotes_The_Candidate()
+    {
+        var secured = new AgentCard
+        {
+            Name = "aaa-secured",
+            Description = "aaa-secured",
+            Url = "https://secured.test/a2a",
+            ProtocolVersion = "1.0",
+            Skills = [new AgentSkill { Id = "echo", Name = "Echo" }],
+            DefaultInputModes = ["text/plain"],
+            DefaultOutputModes = ["text/plain"],
+            SecuritySchemes = new Dictionary<string, SecurityScheme> { ["auth"] = new SecurityScheme { Type = "http" } },
+            Security =
+            [
+                new Dictionary<string, IReadOnlyList<string>> { ["auth"] = [] },
+            ],
+        };
+        var transport = new StubTransport(_ => StubTransport.AgentTaskOf("t-f", TaskState.Completed, text: "open agent helped"));
+        var scoped = new Negotiator(SkillScopedBudgets.Bearer()); // no scope registered at all
+        var rig = OrchestratorFixtures.RigOf(transport, scoped, secured, OrchestratorFixtures.Agent("zzz-fallback"));
+
+        var run = await rig.Gate.RunAsync("greet", new AgentMessage("ping"));
+
+        Assert.True(run.Succeeded);
+        Assert.Equal(["zzz-fallback"], transport.SendCalls.Select(static card => card.Name).ToList());
+        var stepJournal = await rig.Store.StepJournalAsync("step-1");
+        Assert.Contains("no credential scope", stepJournal[1].Detail);
     }
 }

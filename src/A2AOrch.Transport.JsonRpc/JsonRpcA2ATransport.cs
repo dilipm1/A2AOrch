@@ -22,12 +22,21 @@ public sealed class JsonRpcA2ATransport(HttpClient http) : IA2ATransport
         AgentCard card,
         AgentMessage message,
         AuthCredentials? credentials = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? taskId = null)
     {
+        var parameters = taskId is { Length: > 0 }
+            ? new JsonObject
+            {
+                ["message"] = ToWireMessage("user", message),
+                ["taskId"] = taskId,
+            }
+            : new JsonObject { ["message"] = ToWireMessage("user", message) };
+
         var result = await InvokeAsync(
             card,
             "message/send",
-            new JsonObject { ["message"] = ToWireMessage("user", message) },
+            parameters,
             credentials,
             cancellationToken).ConfigureAwait(false);
 

@@ -34,13 +34,22 @@ public sealed class HttpCardGateway
     }
 
     public async Task<CardFetchResult> FetchAsync(
-        Uri cardUri, string? ifNoneMatchEtag = null, CancellationToken cancellationToken = default)
+        Uri cardUri, string? ifNoneMatchEtag = null, CancellationToken cancellationToken = default) =>
+        await FetchAsync(cardUri, ifNoneMatchEtag, authorization: null, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Authenticated variant for gated extended-card fetches (§4.3).</summary>
+    public async Task<CardFetchResult> FetchAsync(
+        Uri cardUri, string? ifNoneMatchEtag, AuthenticationHeaderValue? authorization, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, cardUri);
         request.Headers.Accept.ParseAdd("application/json");
         if (!string.IsNullOrWhiteSpace(ifNoneMatchEtag))
         {
             request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(ifNoneMatchEtag));
+        }
+        if (authorization is not null)
+        {
+            request.Headers.Authorization = authorization;
         }
 
         using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);

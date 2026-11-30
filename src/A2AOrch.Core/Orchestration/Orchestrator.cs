@@ -17,17 +17,20 @@ public sealed record StepOutcome(string StepId, TaskState State, string? TaskId,
 /// The pipeline facade (architecture §6.1 ①–④): plan → match → negotiate → execute, journaling
 /// every transition into the Task Store (P4 — the only stateful component). Candidate fallback is
 /// automatic and deterministic, first rank down to last. InputRequired stops fallback: a user
-/// decision point is not an agent failure, and switching agents would bypass the question. Tasks
-/// in flight (Submitted/Working) are surfaced as-is; polling/resume lands in Phase 5. Cancellation
-/// always propagates; every other dispatch failure is journaled and the next candidate is tried.
+/// decision point is not an agent failure, and switching agents would bypass the question (§6.2).
+/// Tasks in flight (Submitted/Working) are surfaced as-is; the recovery half (observe/poll/
+/// continue/cancel) lives in <see cref="Orchestrator.Recovery"/>. Cancellation always propagates;
+/// dispatch failures are journaled and repeated or demoted purely by policy (P3/P6): retry budget
+/// comes from <see cref="IRetryPolicy"/>, trust/credential failures exclude the candidate outright.
 /// </summary>
-public sealed class Orchestrator(
+public sealed partial class Orchestrator(
     IPlanner planner,
     IAgentMatcher matcher,
     IAgentCardResolver directory,
     ITaskStore taskStore,
     IA2ATransport transport,
-    ISecurityBroker broker)
+    INegotiator negotiator,
+    IRetryPolicy? retryPolicy = null)
 {
     public async Task<OrchestrationRun> RunAsync(string goal, AgentMessage message, CancellationToken cancellationToken = default)
     {
@@ -38,7 +41,7 @@ public sealed class Orchestrator(
         }
         catch (UnplannableGoalException unplannable)
         {
-            await journal(null, "(plan)", TaskState.Failed, unplannable.Message, cancellationToken).ConfigureAwait(false);
+            await journal(null, "(plan)", TaskState.Failed, unplannable.Message, agent: null, cancellationToken).ConfigureAwait(false);
             return new OrchestrationRun([new StepOutcome("(plan)", TaskState.Failed, null, unplannable.Message)]);
         }
 
@@ -62,44 +65,61 @@ public sealed class Orchestrator(
         string? lastDetail = null;
         foreach (var candidate in candidates)
         {
-            var card = candidate.Card;
-            await journal(null, step.Id, TaskState.Submitted, $"Dispatch to '{card.Name}'.", cancellationToken).ConfigureAwait(false);
-            try
+            var attempts = retryPolicy?.MaxAttempts(step) ?? 1;
+            for (var attempt = 1; attempt <= attempts; attempt++)
             {
-                // Negotiator seat (§6.1 ③): out-of-band credentials by declared scheme (P5);
-                // card refresh + extended-card negotiation widen this seat in Phase 5. A broker
-                // throw here excludes the candidate without calling its endpoint.
-                var credentials = broker.AcquireCredentials(card, step);
-                var task = await transport.SendAsync(card, message, credentials, cancellationToken).ConfigureAwait(false);
-
-                var report = $"Agent '{card.Name}' reported {TaskStates.ToWire(task.State)}";
-                if (task.StatusMessage is { } note)
+                var card = candidate.Card;
+                await journal(null, step.Id, TaskState.Submitted, $"Dispatch to '{card.Name}'.", card.Name, cancellationToken).ConfigureAwait(false);
+                try
                 {
-                    report += $": {note}";
+                    // Negotiator seat (§6.1 ③): refresh + fail-closed trust + extended-card gating +
+                    // out-of-band credentials — trust is negotiated once, never during routing (P5).
+                    var negotiated = await negotiator.PrepareAsync(card, step, cancellationToken).ConfigureAwait(false);
+                    var task = await transport.SendAsync(negotiated.Card, message, negotiated.Credentials, cancellationToken).ConfigureAwait(false);
+
+                    var report = $"Agent '{negotiated.Card.Name}' reported {TaskStates.ToWire(task.State)}";
+                    if (task.StatusMessage is { } note)
+                    {
+                        report += $": {note}";
+                    }
+
+                    await journal(
+                        task.Id,
+                        step.Id,
+                        task.State,
+                        TaskOutcomeDetail(task, report),
+                        negotiated.Card.Name,
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (task.State is TaskState.Completed)
+                    {
+                        return new StepOutcome(step.Id, TaskState.Completed, task.Id, task.FirstTextArtifact ?? task.StatusMessage);
+                    }
+
+                    if (task.State is TaskState.InputRequired or TaskState.Submitted or TaskState.Working)
+                    {
+                        return new StepOutcome(step.Id, task.State, task.Id, task.StatusMessage);
+                    }
+
+                    lastDetail = report; // Failed / Rejected / Canceled → retry policy or next candidate
                 }
-
-                await journal(task.Id, step.Id, task.State, report, cancellationToken).ConfigureAwait(false);
-
-                if (task.State is TaskState.Completed)
+                catch (OperationCanceledException)
                 {
-                    return new StepOutcome(step.Id, TaskState.Completed, task.Id, task.FirstTextArtifact ?? task.StatusMessage);
+                    throw;
                 }
-
-                if (task.State is TaskState.InputRequired or TaskState.Submitted or TaskState.Working)
+                catch (NegotiationFailureException excluded)
                 {
-                    return new StepOutcome(step.Id, task.State, task.Id, task.StatusMessage);
+                    // §6.3: a candidate that cannot be made ready is out — no retries against the
+                    // same broken trust/credential state; the next candidate is promoted.
+                    lastDetail = excluded.Message;
+                    await journal(null, step.Id, TaskState.Failed, lastDetail, candidate.Card.Name, cancellationToken).ConfigureAwait(false);
+                    break;
                 }
-
-                lastDetail = report; // Failed / Rejected / Canceled → fall through to the next candidate
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception failure)
-            {
-                lastDetail = $"Dispatch to '{card.Name}' failed: {failure.GetType().Name}: {failure.Message}";
-                await journal(null, step.Id, TaskState.Failed, lastDetail, cancellationToken).ConfigureAwait(false);
+                catch (Exception failure)
+                {
+                    lastDetail = $"Dispatch to '{card.Name}' failed: {failure.GetType().Name}: {failure.Message}";
+                    await journal(null, step.Id, TaskState.Failed, lastDetail, card.Name, cancellationToken).ConfigureAwait(false);
+                }
             }
         }
 
@@ -111,10 +131,24 @@ public sealed class Orchestrator(
 
     private async Task<StepOutcome> FailedAsync(TaskStep step, string detail, CancellationToken cancellationToken)
     {
-        await journal(null, step.Id, TaskState.Failed, detail, cancellationToken).ConfigureAwait(false);
+        await journal(null, step.Id, TaskState.Failed, detail, agent: null, cancellationToken).ConfigureAwait(false);
         return new StepOutcome(step.Id, TaskState.Failed, null, detail);
     }
 
-    private Task journal(string? taskId, string stepId, TaskState state, string? detail, CancellationToken cancellationToken) =>
-        taskStore.AppendAsync(new TaskEvent(taskId, stepId, state, DateTimeOffset.UtcNow, detail), cancellationToken);
+    /// <summary>
+    /// What the journal stores for a task-state transition: the portable OUTCOME detail
+    /// (artifact/status text) for Completed and in-flight states — so an idempotent re-observation
+    /// of a terminal anchor surfaces the same detail the live observation did — and the verbose
+    /// who-reported-what report for agent-rejected outcomes, which is the audit trail. Transport
+    /// failures never reach this path (they journal at the catch site).
+    /// </summary>
+    private static string? TaskOutcomeDetail(AgentTask task, string verboseReport) =>
+        task.State is TaskState.Failed or TaskState.Rejected or TaskState.Canceled
+            ? verboseReport
+            : task.State is TaskState.Completed
+                ? task.FirstTextArtifact ?? task.StatusMessage
+                : task.StatusMessage;
+
+    private Task journal(string? taskId, string stepId, TaskState state, string? detail, string? agent, CancellationToken cancellationToken) =>
+        taskStore.AppendAsync(new TaskEvent(taskId, stepId, state, DateTimeOffset.UtcNow, detail, agent), cancellationToken);
 }

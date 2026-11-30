@@ -21,12 +21,13 @@ public sealed record AgentTask(
 /// <summary>The transport port (architecture §11): task lifecycle through a pluggable binding. Core owns the port; bindings implement.</summary>
 public interface IA2ATransport
 {
-    /// <summary>Spec message/send: starts a task (or continues one when binding semantics allow).</summary>
+    /// <summary>Spec message/send: starts a task; with <paramref name="taskId"/>, continues that task (e.g. after input-required).</summary>
     Task<AgentTask> SendAsync(
         AgentCard card,
         AgentMessage message,
         AuthCredentials? credentials = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? taskId = null);
 
     Task<AgentTask?> GetTaskAsync(
         AgentCard card,

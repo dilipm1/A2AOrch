@@ -45,24 +45,6 @@ public sealed class VerifyingResolver(IAgentCardResolver inner, VerifyingResolve
         return passing;
     }
 
-    private bool PassesTrust(AgentCard card)
-    {
-        var signature = card.Signature;
-        if (signature is null)
-        {
-            return !options.RejectUnsigned;
-        }
-
-        var kid = JwsDetached.ReadHeader(signature.Protected)?.Kid;
-
-        foreach (var anchor in options.TrustAnchors)
-        {
-            if (anchor.Kid == kid && AgentCardVerifier.Verify(card, anchor))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private bool PassesTrust(AgentCard card) =>
+        AgentCardTrust.Passes(card, options.TrustAnchors, options.RejectUnsigned);
 }
