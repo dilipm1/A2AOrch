@@ -1,0 +1,52 @@
+// A2AOrch — deployment model + view (physical architecture for the PoC).
+// Deployment is a top-level block in LikeC4; instances reference logical elements.
+
+deployment {
+
+  environment dev 'Development' {
+    description '''
+      How the reference architecture runs today: local development on a single
+      workstation (the current .NET 10 PoC).
+    '''
+    technology '.NET 10'
+
+    workstation = node 'Developer Workstation' {
+      runtime = node '.NET 10 runtime' {
+        orchApp = instanceOf a2aorch.orchestrator {
+          description 'An application/test host that embeds the Orchestrator pipeline.'
+        }
+
+        store = instanceOf a2aorch.taskStore {
+          description 'In-memory journal — lives in the orchestrator process in the PoC; a durable store is the production swap.'
+        }
+      }
+
+      hostApp = instanceOf a2aorch.agentHost {
+        description 'Separately deployed minimal-API process serving demo agent cards and tasks.'
+      }
+    }
+  }
+}
+
+views 'Deployment' {
+
+  deployment view dev_deployment {
+    title 'PoC Deployment (single workstation)'
+
+    description '''
+      Physical topology of the current .NET 10 PoC: an embedded Orchestrator (tests /
+      future host) with an in-memory Task Store, and the Agent Host running as its own
+      process. External A2A agents are reached over HTTPS.
+
+      **Audience:** Developers, DevOps
+      **Scope:** Development environment
+    '''
+
+    include dev
+    include dev.**
+    include dev.workstation.runtime.orchApp -> dev.workstation.runtime.store
+      with { title 'Journals / resumes' }
+    include dev.workstation.runtime.orchApp -> dev.workstation.hostApp
+      with { title 'Discovers demo cards, drives tasks' }
+  }
+}

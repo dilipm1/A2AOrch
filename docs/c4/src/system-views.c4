@@ -1,0 +1,111 @@
+// A2AOrch — C4 views. Naming per the c4-modeling-process skill: c1_<system>,
+// c2_<system>, c3_<container>. The index view lives at the root (outside folders);
+// the C1/C2/C3 views sit in their category folders.
+
+views {
+  // Home view: the C1 system context (LikeC4 convention, not an extra C4 level)
+  view index extends c1_a2aorch {
+    title 'A2AOrch — System Context'
+  }
+}
+
+views 'C1' {
+  view c1_a2aorch {
+    title 'A2AOrch — System Context'
+
+    description '''
+      The A2AOrch system boundary, its actors, and the external world it talks to.
+
+      **Audience:** Everyone (business and technical)
+      **Scope:** The orchestrator platform, its users, and the A2A agent ecosystem
+      **Level:** C1 Context — the highest overview
+    '''
+
+    include *
+    include user -> a2aorch with { title 'Submits goals' }
+    include platformEngineer -> a2aorch with { title 'Configures and administers' }
+    include a2aorch -> a2aAgents with { title 'Discovers cards, sends tasks' }
+    include a2aorch -> keyAnchors with { title 'Pins and verifies trust anchors' }
+  }
+}
+
+views 'C2' {
+  view c2_a2aorch {
+    title 'A2AOrch — Containers'
+
+    description '''
+      The deployable runtime units of A2AOrch and how they communicate.
+
+      **Audience:** Architects and developers
+      **Scope:** All containers within A2AOrch (runtime boundaries, not code folders)
+      **Level:** C2 Container
+    '''
+
+    include a2aorch
+    include a2aorch.*
+    include user
+    include platformEngineer
+    include a2aAgents
+    include keyAnchors
+  }
+}
+
+views 'C3' {
+  view c3_orchestrator {
+    title 'Orchestrator — Components'
+
+    description '''
+      Internals of the central Orchestrator: the five-stage pipeline (Planner to
+      Matcher to Negotiator to Executor) with the Discovery resolvers, Security
+      Broker, and the Task Store journal it depends on.
+
+      **Audience:** Developers
+      **Scope:** The Orchestrator container
+      **Level:** C3 Component
+    '''
+
+    include a2aorch.orchestrator
+    include a2aorch.orchestrator.*
+    include a2aorch.taskStore
+    include a2aorch.cardLibrary
+    include a2aorch.agentHost.demoAgents
+    include a2aAgents
+    include user
+  }
+
+  view c3_agent_host {
+    title 'Agent Host — Components'
+
+    description '''
+      Internals of the demo Agent Host: the card endpoint and the sample A2A agents
+      the orchestrator drives.
+
+      **Audience:** Developers
+      **Scope:** The Agent Host container
+      **Level:** C3 Component
+    '''
+
+    include a2aorch.agentHost
+    include a2aorch.agentHost.*
+    include a2aorch.orchestrator
+    include a2aorch.cardLibrary
+  }
+
+  view c3_card_library {
+    title 'Agent Card Library — Components'
+
+    description '''
+      The shared P1 contract: schema, canonicalization, and detached-JWS sign/verify.
+      Every container depends on it and nothing else about an agent.
+
+      **Audience:** Developers
+      **Scope:** The Agent Card Library container
+      **Level:** C3 Component
+    '''
+
+    include a2aorch.cardLibrary
+    include a2aorch.cardLibrary.*
+    include a2aorch.orchestrator
+    include a2aorch.agentHost
+  }
+}

@@ -1,0 +1,193 @@
+// A2AOrch — C4 model (designed top-to-bottom: C1 context → C2 containers → C3 components).
+// Language is LikeC4 v1.x DSL (see https://likec4.dev/dsl). Sources of truth:
+// docs/architecture.md (§3 component view, §6 pipeline, §11 ports) and the README layout.
+// Validate with:  npx likec4 validate docs/c4
+
+specification {
+  // C4 element kinds (lowercase ids per current LikeC4 DSL)
+  element actor {
+    style { shape person }
+  }
+  element system
+  element container {
+    style { color sky }
+  }
+  element component {
+    style { color blue }
+  }
+  element library {
+    style { color amber }
+  }
+
+  // External elements are muted via a tag, so they visually sit outside the system
+  tag external {
+    color gray
+  }
+
+  // Deployment node kinds (physical model)
+  deploymentNode environment {
+    style { color green }
+  }
+  deploymentNode node {
+    style { color gray }
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// C1 — System & external actors
+// ───────────────────────────────────────────────────────────────────────────
+
+model {
+
+  user = actor 'User' {
+    description 'Submits goals through a client application and collects the completed results.'
+  }
+
+  platformEngineer = actor 'Platform Engineer' {
+    description 'Configures discovery resolvers (well-known / registry / config), pins trust anchors, and administers credential budgets.'
+  }
+
+  a2aAgents = system 'External A2A Agents' {
+    #external
+    description 'Remote A2A-compliant agent servers, each advertising an Agent Card at /.well-known/agent-card.json and exposing JSON-RPC 2.0 task endpoints.'
+    technology 'A2A protocol, JSON-RPC 2.0 over HTTPS'
+  }
+
+  keyAnchors = system 'Trust Anchor Keys' {
+    #external
+    description 'Out-of-band distribution of the signing keys used to verify detached-JWS card signatures; anchors are pinned in configuration (TOFU then pinned).'
+    technology 'JWS, RFC 8785 canonicalization'
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // C2 — Containers (runtime/deployment units) and
+  // C3 — Components (logical groupings inside the important containers)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  a2aorch = system 'A2AOrch' {
+    description '''
+      Multi-agent reference architecture and orchestrator on the Agent2Agent (A2A)
+      protocol: standard Agent Cards for self-description, pluggable discovery, and a
+      central orchestrator that plans goals into steps, matches agents, negotiates
+      trust, and drives task execution (.NET 10 PoC).
+    '''
+    technology 'NET 10 (C#)'
+
+    orchestrator = container 'Orchestrator' {
+      description '''
+        The central pipeline (Planner, Matcher, Negotiator, Executor) plus the discovery
+        resolvers and the security broker. Stateless except for journaling into the Task
+        Store (P4 — state lives only at the center). Embeddable — today it runs inside
+        hosts/tests; Phase 6 wires a full host.
+      '''
+      technology '.NET 10, A2AOrch.Core'
+
+      planner = component 'Planner' {
+        description 'MapPlanner: deterministic goal to TaskStep requirements; unplannable goals fail loud. Emits only requirements — never names agents.'
+        technology 'A2AOrch.Core.Orchestration'
+      }
+
+      matcher = component 'Matcher' {
+        description 'IAgentMatcher policy (P3): filters by skill, modality and authenticatable security scheme; scores and ranks; emits primary plus fallbacks. TagOverlapMatcher is the default policy.'
+        technology 'A2AOrch.Core.Orchestration'
+      }
+
+      negotiator = component 'Negotiator' {
+        description 'Stage 3 trust seat (P5): refresh the candidate card, fail-closed signature check against pinned anchors, authenticated extended-card gating, then resolve credentials via the broker — all before any dispatch.'
+        technology 'A2AOrch.Core.Trust'
+      }
+
+      securityBroker = component 'Security Broker' {
+        description 'Least-privilege, skill-scoped credentials: open cards get nothing (no-leak discipline); a secured card without a matching scope fails closed. Tokens never ride in cards.'
+        technology 'ISecurityBroker — SkillScopedCredentialsBroker'
+      }
+
+      executor = component 'Executor' {
+        description 'Stage 4 dispatch loop over the ranked candidate list with journaled per-candidate fallback; IRetryPolicy-driven retries; recovery half: observe/poll, continue (input-required), and cancel through the transport port.'
+        technology 'IA2ATransport port; JSON-RPC 2.0 binding'
+      }
+
+      discovery = component 'Discovery Resolvers' {
+        description 'IAgentCardResolver plugins (P2): WellKnown (ETag/conditional caching), Config, and the Verifying decorator — interchangeable behind one interface.'
+        technology 'A2AOrch.Discovery'
+      }
+    }
+
+    taskStore = container 'Task Store (Journal)' {
+      description 'The only stateful component of the orchestrator: per-step journal with task-id and step-id indexes, artifacts, and the recovery seed for resume/poll/continue/cancel after a crash.'
+      technology 'ITaskStore — InMemoryTaskStore (PoC); durable store for production'
+    }
+
+    agentHost = container 'Agent Host' {
+      description 'Demo A2A agent server: serves /.well-known/agent-card.json (with ETag plus optional detached-JWS signature) and hosts sample agents for end-to-end runs.'
+      technology '.NET 10, minimal API, A2AOrch.AgentHost'
+
+      cardEndpoint = component 'Agent Card Endpoint' {
+        description 'Serves /.well-known/agent-card.json with ETag and an optional detached-JWS signature for fail-closed consumers.'
+        technology 'ASP.NET Core minimal API'
+      }
+
+      demoAgents = component 'Demo Agents' {
+        description 'Sample A2A agents (e.g. echo) implementing the task lifecycle: message/send to working to completed, plus tasks/get and tasks/cancel.'
+        technology 'A2AOrch.AgentHost'
+      }
+    }
+
+    cardLibrary = library 'Agent Card Library' {
+      description 'The single shared contract (P1): AgentCard schema, pinned wire JSON, RFC 8785 canonicalization wrapper, and detached-JWS sign/verify. Everything consumes this and nothing else about an agent.'
+      technology '.NET assembly (shared), System.Text.Json, vendored RFC 8785 (JCS)'
+
+      cardModel = component 'Card Model' {
+        description 'AgentCard schema and nested types with pinned [JsonPropertyName] wire names — the drift-proof contract surface.'
+        technology 'C# records, System.Text.Json'
+      }
+
+      canonicalizer = component 'Canonicalizer' {
+        description 'AgentCardCanonicalizer: RFC 8785 (JCS) canonicalization over the vendored reference implementation, plus the single Wire JSON options instance.'
+        technology 'A2AOrch.Card.Canonicalization'
+      }
+
+      signer = component 'JWS Signer / Verifier' {
+        description 'Detached-JWS sign and verify over the canonicalized card; verification fails closed (tampered or unsigned cards are rejected).'
+        technology 'A2AOrch.Card.Signing'
+      }
+    }
+  }
+
+  // C1 relationships (system boundary)
+  user -> a2aorch.orchestrator 'Submits goals'
+  platformEngineer -> a2aorch.orchestrator 'Configures resolvers, trust anchors'
+  platformEngineer -> a2aorch.agentHost 'Registers / updates demo agents'
+  a2aorch.orchestrator -> a2aAgents 'Discovers cards, sends tasks'
+  a2aorch.agentHost -> a2aAgents 'Acts as an A2A peer like any external agent'
+  a2aorch.orchestrator -> keyAnchors 'Pins and verifies trust anchors'
+
+  // C2 relationships (container level)
+  a2aorch.orchestrator -> a2aorch.taskStore 'Journals every step transition; resumes from the journal'
+  a2aorch.orchestrator -> a2aorch.cardLibrary 'Reads / writes the AgentCard contract (canonicalize, verify)'
+  a2aorch.agentHost -> a2aorch.cardLibrary 'Serves a signed AgentCard from the schema'
+  a2aorch.orchestrator -> a2aorch.agentHost 'Discovers demo cards and drives demo tasks'
+
+  // C3 relationships — Orchestrator internals
+  user -> a2aorch.orchestrator.planner 'Goal'
+  a2aorch.orchestrator.planner -> a2aorch.orchestrator.matcher 'TaskStep requirements'
+  a2aorch.orchestrator.matcher -> a2aorch.orchestrator.discovery 'List candidates (skill, tags)'
+  a2aorch.orchestrator.matcher -> a2aorch.orchestrator.negotiator 'Selected card (ranked)'
+  a2aorch.orchestrator.negotiator -> a2aorch.orchestrator.discovery 'Refresh candidate card (ETag)'
+  a2aorch.orchestrator.negotiator -> a2aorch.orchestrator.securityBroker 'Resolve credential (skill scope)'
+  a2aorch.orchestrator.negotiator -> a2aorch.orchestrator.executor 'Ready candidate: card and credentials'
+  a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal / resume / compensate'
+  a2aorch.orchestrator.executor -> a2aAgents 'message/send, tasks/get, tasks/cancel (JSON-RPC 2.0)'
+  a2aorch.orchestrator.discovery -> a2aorch.cardLibrary 'Parse and canonicalize AgentCard'
+  a2aorch.orchestrator.negotiator -> a2aorch.cardLibrary 'Canonicalize and verify detached JWS'
+
+  // C3 relationships — Agent Host internals
+  a2aorch.agentHost.cardEndpoint -> a2aorch.cardLibrary 'Serializes the signed card'
+  a2aorch.orchestrator -> a2aorch.agentHost.demoAgents 'message/send, tasks/get, tasks/cancel (JSON-RPC 2.0)'
+
+  // C3 relationships — Card Library internals
+  a2aorch.cardLibrary.cardModel -> a2aorch.cardLibrary.canonicalizer 'Canonicalizes for signing'
+  a2aorch.cardLibrary.signer -> a2aorch.cardLibrary.canonicalizer 'Signs / verifies the canonical bytes'
+  a2aorch.orchestrator.negotiator -> a2aorch.cardLibrary.signer 'Verify pinned signature'
+  a2aorch.agentHost -> a2aorch.cardLibrary.signer 'Signs the served card'
+}

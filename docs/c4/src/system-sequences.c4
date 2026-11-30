@@ -1,0 +1,61 @@
+// A2AOrch — dynamic views (runtime behavior) in the 'Use Cases' folder, per the
+// c4-modeling-process skill (2–5 dynamic diagrams for the important flows).
+
+views 'Use Cases' {
+
+  dynamic view d_goal_to_completion {
+    title 'Happy Path: Goal to Completion'
+
+    user -> a2aorch.orchestrator.planner 'Goal: "greet the ops team"'
+    a2aorch.orchestrator.planner -> a2aorch.orchestrator.matcher 'TaskStep(requiredSkill: echo)'
+    a2aorch.orchestrator.matcher -> a2aorch.orchestrator.discovery 'List echo-capable candidates'
+    a2aorch.orchestrator.discovery -> a2aorch.orchestrator.matcher 'Ranked candidates (primary + fallback)'
+    a2aorch.orchestrator.matcher -> a2aorch.orchestrator.negotiator 'Selected card'
+    a2aorch.orchestrator.negotiator -> a2aorch.orchestrator.securityBroker 'Resolve credential (echo scope)'
+    a2aorch.orchestrator.securityBroker -> a2aorch.orchestrator.negotiator 'Bearer scoped grant'
+    a2aorch.orchestrator.negotiator -> a2aorch.orchestrator.executor 'Ready candidate: card and credentials'
+    a2aorch.orchestrator.executor -> a2aorch.agentHost.demoAgents 'message/send (JSON-RPC 2.0, Authorization header)'
+    a2aorch.agentHost.demoAgents -> a2aorch.orchestrator.executor 'working (taskId)'
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal working(taskId, agent)'
+    a2aorch.agentHost.demoAgents -> a2aorch.orchestrator.executor 'completed + artifacts'
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal completed'
+    a2aorch.orchestrator.executor -> user 'Completed result'
+  }
+
+  dynamic view d_input_required {
+    title 'Human-in-the-Loop: input-required then continue'
+
+    user -> a2aorch.orchestrator.planner 'Goal needing clarification'
+    a2aorch.orchestrator.planner -> a2aorch.orchestrator.matcher 'TaskStep'
+    a2aorch.orchestrator.matcher -> a2aorch.orchestrator.negotiator 'Selected card'
+    a2aorch.orchestrator.negotiator -> a2aorch.orchestrator.executor 'Ready candidate'
+    a2aorch.orchestrator.executor -> a2aorch.agentHost.demoAgents 'message/send'
+    a2aorch.agentHost.demoAgents -> a2aorch.orchestrator.executor 'input-required (taskId)'
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal input-required'
+    a2aorch.orchestrator.executor -> user 'Paused — asks for input (fallback stops)'
+    user -> a2aorch.orchestrator.executor 'Resume with input'
+    a2aorch.orchestrator.executor -> a2aorch.agentHost.demoAgents 'message/send(taskId, input)' // continuation on the same task
+    a2aorch.agentHost.demoAgents -> a2aorch.orchestrator.executor 'completed'
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal completed'
+    a2aorch.orchestrator.executor -> user 'Completed result'
+  }
+
+  dynamic view d_crash_recovery {
+    title 'Crash Recovery: Resume from the Journal'
+
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal submitted(taskId)'
+    a2aorch.orchestrator.executor -> a2aorch.agentHost.demoAgents 'message/send'
+    a2aorch.agentHost.demoAgents -> a2aorch.orchestrator.executor 'working (taskId)'
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal working(taskId, agent anchor)'
+    // crash — a fresh orchestrator process starts over the same journal
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Resume: read the latest journal transition'
+    loop 'poll until terminal state' {
+      a2aorch.orchestrator.executor -> a2aorch.agentHost.demoAgents 'tasks/get(taskId)' {
+        notes 'The transport observes the in-flight task without re-sending.'
+      }
+    }
+    a2aorch.agentHost.demoAgents -> a2aorch.orchestrator.executor 'completed'
+    a2aorch.orchestrator.executor -> a2aorch.taskStore 'Journal completed'
+    a2aorch.orchestrator.executor -> user 'Completed result'
+  }
+}
